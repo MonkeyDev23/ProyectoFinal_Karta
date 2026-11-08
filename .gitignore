@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+/node_modules
+
+# Next.js & Build outputs
+/.next/
+.next/
+/out/
+/build/
+dist/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+env/
+
+# TypeScript & Next.js generated
+*.tsbuildinfo
+next-env.d.ts
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Certificates & Vercel
+*.pem
+.vercel
+
+# OS / System files
+.DS_Store
+Thumbs.db
+desktop.ini
