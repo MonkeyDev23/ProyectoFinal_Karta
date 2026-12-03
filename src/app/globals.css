@@ -1,0 +1,362 @@
+@import "tailwindcss";
+
+:root {
+  --karta-outer-bg: #0A0B0C;
+  --karta-bg: #141517;                 /* Base grafito profunda alineada con Mapbox Dark */
+  --karta-surface: #1E2023;            /* Superficie de tarjetas y barras */
+  --karta-surface-elevated: #24262A;   /* Modales y popovers */
+  --karta-chip: #2B2E33;               /* Chips y botones secundarios */
+  --karta-border: rgba(255, 255, 255, 0.08); /* Bordes sutiles translúcidos */
+  --karta-accent: #F96F62;             /* Mantiene el acento coral/tomate de marca */
+  --karta-accent-hover: #FF8276;
+  --karta-text: #F1F2F4;               /* Blanco hueso suave para alta legibilidad */
+  --karta-muted: #9499A1;              /* Gris pizarra neutro (reemplaza #8B8082) */
+  --karta-success: #2ECC71;
+  --karta-warning: #F5A623;
+  --karta-blue: #4DA3FF;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--karta-outer-bg);
+  color: var(--karta-text);
+  color-scheme: dark;
+  font-family: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* Harmonize Radix Themes dark mode + coral/tomato accent with Mapbox Dark graphite palette */
+.radix-themes {
+  --color-background: #141517;
+  --color-panel-solid: #1E2023;
+  --color-panel-translucent: rgba(30, 32, 35, 0.88);
+  --color-surface: #24262A;
+  --color-overlay: rgba(10, 11, 12, 0.72);
+  --accent-9: #F96F62;
+  --accent-10: #FF8276;
+  --accent-11: #FFA399;
+  --accent-a9: #F96F62;
+  --accent-surface: rgba(249, 111, 98, 0.14);
+  --accent-indicator: #F96F62;
+  --accent-track: #F96F62;
+  --gray-1: #141517;
+  --gray-2: #1A1C1F;
+  --gray-3: #1E2023;
+  --gray-4: #24262A;
+  --gray-5: #2B2E33;
+  --gray-6: #353940;
+  --gray-11: #9499A1;
+  --gray-12: #F1F2F4;
+  --default-font-family: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--karta-outer-bg);
+  min-height: 100dvh;
+}
+
+.radix-themes .rt-DialogContent,
+.radix-themes .rt-BaseDialogContent {
+  background-color: var(--karta-surface-elevated);
+  border: 1px solid var(--karta-border);
+  color: var(--karta-text);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.radix-themes .rt-DialogOverlay {
+  background-color: rgba(10, 11, 12, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+/* ==========================================================================
+   Karta "Web Cuadradita" Centered Viewport & Shell + Responsive @media Rules
+   ========================================================================== */
+
+.karta-viewport {
+  background-color: var(--karta-outer-bg);
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.karta-shell {
+  width: min(92dvh, 92vw, 820px);
+  height: min(92dvh, 92vw, 820px);
+  aspect-ratio: 1 / 1;
+  background-color: var(--karta-bg);
+  color: var(--karta-text);
+  border-radius: 24px;
+  border: 1px solid var(--karta-border);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.03);
+}
+
+/* Floating glass surfaces calibrated for Mapbox Dark (#191A1A / #121314 / #2C2E30) */
+.karta-floating-pill {
+  background-color: rgba(24, 26, 29, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.karta-floating-panel {
+  background-color: rgba(30, 32, 35, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.karta-floating-panel-elevated {
+  background-color: rgba(36, 38, 42, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Adaptive Explore Top Toolbar:
+   - Narrow (< 600px): Row 1 = Search + Filtros, Row 2 = Categorías + Abiertos full-width (50/50)
+   - Wide (>= 600px): Single flex row with Search + Categorías + Abiertos + Filtros */
+.karta-explore-toolbar-wrap {
+  container-type: inline-size;
+}
+
+.karta-explore-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 8px;
+  align-items: center;
+}
+
+.karta-toolbar-search {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.karta-toolbar-filters {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.karta-toolbar-secondary {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.karta-toolbar-pill {
+  width: 100%;
+}
+
+@container (min-width: 600px) {
+  .karta-explore-toolbar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .karta-toolbar-search {
+    order: 1;
+    flex: 1 1 0%;
+    min-width: 0;
+  }
+
+  .karta-toolbar-secondary {
+    order: 2;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: auto;
+    flex: 0 0 auto;
+  }
+
+  .karta-toolbar-filters {
+    order: 3;
+    flex: 0 0 auto;
+  }
+
+  .karta-toolbar-pill {
+    width: auto;
+  }
+
+  .karta-toolbar-cat {
+    max-width: 148px;
+  }
+}
+
+.karta-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* Mobile (< 640px): full-bleed native mobile app shell */
+@media (max-width: 639px) {
+  .karta-viewport {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .karta-shell {
+    width: 100vw;
+    height: 100dvh;
+    aspect-ratio: auto;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+  }
+
+  .karta-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+/* Tablet (640px – 1023px): centered 1:1 square shell */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .karta-viewport {
+    padding: 16px;
+  }
+
+  .karta-shell {
+    width: min(92dvh, 92vw, 720px);
+    height: min(92dvh, 92vw, 720px);
+    aspect-ratio: 1 / 1;
+    border-radius: 22px;
+  }
+}
+
+/* Desktop (>= 1024px): exact 1:1 square "Web Cuadradita" shell */
+@media (min-width: 1024px) {
+  .karta-viewport {
+    padding: 20px;
+  }
+
+  .karta-shell {
+    width: min(92dvh, 92vw, 820px);
+    height: min(92dvh, 92vw, 820px);
+    aspect-ratio: 1 / 1;
+    border-radius: 24px;
+  }
+}
+
+/* ==========================================================================
+   Sleek Dark Scrollbars, Hidden Horizontal Scroll & Mapbox Minimal Overrides
+   ========================================================================== */
+
+.karta-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.karta-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.karta-mapbox-container .mapboxgl-ctrl-attrib {
+  background: rgba(20, 21, 23, 0.74);
+  color: var(--karta-muted);
+  font-size: 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  padding: 1px 6px;
+}
+
+.karta-mapbox-container .mapboxgl-ctrl-attrib a {
+  color: var(--karta-muted);
+}
+
+.karta-mapbox-container .mapboxgl-ctrl-logo {
+  opacity: 0.42;
+  transform: scale(0.75);
+  transform-origin: bottom left;
+}
+
+.karta-scroll-area {
+  scrollbar-width: thin;
+  scrollbar-color: #2B2E33 transparent;
+}
+
+.karta-scroll-area::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.karta-scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.karta-scroll-area::-webkit-scrollbar-thumb {
+  background-color: #2B2E33;
+  border-radius: 999px;
+}
+
+.karta-scroll-area::-webkit-scrollbar-thumb:hover {
+  background-color: #3D4148;
+}
+
+input[type="time"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.82);
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   Boot Splash Animations
+   ========================================================================== */
+
+@keyframes karta-boot-bar {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translateX(35%);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(180%);
+    opacity: 0.65;
+  }
+}
+
+@keyframes karta-boot-pulse {
+  0%,
+  100% {
+    opacity: 0.88;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+}
+
+.karta-boot-bar-indicator {
+  animation: karta-boot-bar 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.karta-boot-logo-pulse {
+  animation: karta-boot-pulse 1.4s ease-in-out infinite;
+}
