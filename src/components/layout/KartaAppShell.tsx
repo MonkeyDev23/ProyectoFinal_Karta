@@ -34,7 +34,7 @@ export function KartaAppShell({
         {!disableBootSplash ? <KartaBootSplash /> : null}
 
         {topBar ? (
-          <div className="shrink-0 border-b border-white/[0.08] bg-[#141517]">
+          <div className="shrink-0 border-b border-white/8 bg-[#141517]">
             {topBar}
           </div>
         ) : null}

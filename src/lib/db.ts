@@ -201,6 +201,11 @@ interface DishOwnerMetaRow extends RowDataPacket {
   dish_name: string;
 }
 
+interface SystemVariableRow extends RowDataPacket {
+  Variable_name: string;
+  Value: string;
+}
+
 // ============================================================================
 // 2. Internal Store & Repository Types
 // ============================================================================
@@ -1042,6 +1047,20 @@ function getCoordPool(): Pool | null {
   return state.coordPool;
 }
 
+async function ensureSpiderSameServerLink(pool: Pool): Promise<void> {
+  try {
+    const [rows] = await pool.query<SystemVariableRow[]>(
+      `SHOW VARIABLES LIKE 'spider_same_server_link'`,
+    );
+    const current = rows[0]?.Value?.toUpperCase();
+    if (current && current !== 'ON' && current !== '1') {
+      await pool.query('SET GLOBAL spider_same_server_link = 1');
+    }
+  } catch {
+    // Ignore when connected with a non-privileged RBAC user or multi-host SPIDER
+  }
+}
+
 async function isMysqlActive(): Promise<boolean> {
   const pool = getCoordPool();
   if (!pool) {
@@ -1054,17 +1073,28 @@ async function isMysqlActive(): Promise<boolean> {
   }
   try {
     await pool.query('SELECT 1');
+    await ensureSpiderSameServerLink(pool);
     state.isAvailable = true;
     state.lastCheckedAt = now;
     return true;
-  } catch {
+  } catch (err) {
+    console.error(
+      '[Karta DB] Health check failed, falling back to demo-memory:',
+      err instanceof Error ? err.message : String(err),
+    );
     state.isAvailable = false;
     state.lastCheckedAt = now;
     return false;
   }
 }
 
-function markMysqlOffline(): void {
+function markMysqlOffline(context?: string, err?: Error | string): void {
+  if (context) {
+    const detail = err instanceof Error ? err.message : err;
+    console.error(
+      `[Karta DB] Query failed in ${context}, falling back to demo-memory${detail ? `: ${detail}` : ''}`,
+    );
+  }
   const state = getMysqlState();
   state.isAvailable = false;
   state.lastCheckedAt = Date.now();
@@ -1517,8 +1547,11 @@ export async function findUserById(
         );
         const first = rows[0];
         return first ? mapUserRow(first) : null;
-      } catch {
-        markMysqlOffline();
+      } catch (err) {
+        markMysqlOffline(
+          'findUserById',
+          err instanceof Error ? err : String(err),
+        );
       }
     }
   }
@@ -1545,8 +1578,11 @@ export async function findUserByEmail(
         );
         const first = rows[0];
         return first ? mapUserRow(first) : null;
-      } catch {
-        markMysqlOffline();
+      } catch (err) {
+        markMysqlOffline(
+          'findUserByEmail',
+          err instanceof Error ? err : String(err),
+        );
       }
     }
   }
@@ -1587,8 +1623,11 @@ export async function findSeedUserByRole(
         );
         const first = rows[0];
         return first ? mapUserRow(first) : null;
-      } catch {
-        markMysqlOffline();
+      } catch (err) {
+        markMysqlOffline(
+          'findSeedUserByRole',
+          err instanceof Error ? err : String(err),
+        );
       }
     }
   }
@@ -1646,8 +1685,11 @@ export async function createUserAccount(input: {
         },
       );
       return created;
-    } catch {
-      markMysqlOffline();
+    } catch (err) {
+      markMysqlOffline(
+        'createUserAccount',
+        err instanceof Error ? err : String(err),
+      );
     }
   }
 
@@ -2667,8 +2709,11 @@ export async function createCategory(
         };
       });
       return created;
-    } catch {
-      markMysqlOffline();
+    } catch (err) {
+      markMysqlOffline(
+        'createUserAccount',
+        err instanceof Error ? err : String(err),
+      );
     }
   }
 
