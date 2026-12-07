@@ -698,10 +698,14 @@ GRANT SELECT ON karta_coord.dishes                         TO 'karta_explorer_ro
 GRANT SELECT ON karta_coord.restaurant_cuisines            TO 'karta_explorer_ro';
 GRANT SELECT ON karta_coord.dish_dietary_tags              TO 'karta_explorer_ro';
 GRANT SELECT ON karta_coord.locations                      TO 'karta_explorer_ro';
-GRANT SELECT ON karta_coord.cuisines_replica_spider        TO 'karta_explorer_ro';
-GRANT SELECT ON karta_coord.dietary_tags_replica_spider    TO 'karta_explorer_ro';
-GRANT SELECT ON karta_coord.restaurants_replica_spider     TO 'karta_explorer_ro';
-GRANT SELECT ON karta_coord.dishes_replica_spider          TO 'karta_explorer_ro';
+GRANT SELECT ON karta_coord.cuisines_replica_spider            TO 'karta_explorer_ro';
+GRANT SELECT ON karta_coord.dietary_tags_replica_spider        TO 'karta_explorer_ro';
+GRANT SELECT ON karta_coord.restaurants_replica_spider         TO 'karta_explorer_ro';
+GRANT SELECT ON karta_coord.business_hours_replica_spider      TO 'karta_explorer_ro';
+GRANT SELECT ON karta_coord.menu_categories_replica_spider     TO 'karta_explorer_ro';
+GRANT SELECT ON karta_coord.dishes_replica_spider              TO 'karta_explorer_ro';
+GRANT SELECT ON karta_coord.restaurant_cuisines_replica_spider TO 'karta_explorer_ro';
+GRANT SELECT ON karta_coord.dish_dietary_tags_replica_spider   TO 'karta_explorer_ro';
 GRANT SELECT, INSERT, DELETE ON karta_coord.user_favorites_places TO 'karta_explorer_ro';
 GRANT SELECT, INSERT, DELETE ON karta_coord.user_favorites_dishes TO 'karta_explorer_ro';
 GRANT INSERT ON karta_coord.analytics_events               TO 'karta_explorer_ro';
@@ -786,7 +790,9 @@ BEGIN
   DECLARE v_orphan_ev_disc    INT DEFAULT 0;
   DECLARE v_orphan_ev_conv    INT DEFAULT 0;
   DECLARE v_replica_drift     INT DEFAULT 0;
+  DECLARE v_dishes_drift      INT DEFAULT 0;
   DECLARE v_catalog_drift     INT DEFAULT 0;
+  DECLARE v_replica_offline   INT DEFAULT 0;
   DECLARE v_unified_users     INT DEFAULT 0;
   DECLARE v_restaurants_cnt   INT DEFAULT 0;
   DECLARE v_total_anomalies   INT DEFAULT 0;
@@ -821,21 +827,30 @@ BEGIN
   LEFT JOIN karta_coord.restaurants r ON r.id = e.restaurant_id
   WHERE r.id IS NULL;
 
-  SELECT ABS(
-    (SELECT COUNT(*) FROM karta_coord.restaurants) -
-    (SELECT COUNT(*) FROM karta_node_replica.restaurants)
-  ) INTO v_replica_drift;
+  BEGIN
+    DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET v_replica_offline = 1;
 
-  SELECT (
-    ABS(
-      (SELECT COUNT(*) FROM karta_coord.cuisines) -
-      (SELECT COUNT(*) FROM karta_node_replica.cuisines)
-    ) +
-    ABS(
-      (SELECT COUNT(*) FROM karta_coord.dietary_tags) -
-      (SELECT COUNT(*) FROM karta_node_replica.dietary_tags)
-    )
-  ) INTO v_catalog_drift;
+    SELECT ABS(
+      (SELECT COUNT(*) FROM karta_coord.restaurants) -
+      (SELECT COUNT(*) FROM karta_coord.restaurants_replica_spider)
+    ) INTO v_replica_drift;
+
+    SELECT ABS(
+      (SELECT COUNT(*) FROM karta_coord.dishes) -
+      (SELECT COUNT(*) FROM karta_coord.dishes_replica_spider)
+    ) INTO v_dishes_drift;
+
+    SELECT (
+      ABS(
+        (SELECT COUNT(*) FROM karta_coord.cuisines) -
+        (SELECT COUNT(*) FROM karta_coord.cuisines_replica_spider)
+      ) +
+      ABS(
+        (SELECT COUNT(*) FROM karta_coord.dietary_tags) -
+        (SELECT COUNT(*) FROM karta_coord.dietary_tags_replica_spider)
+      )
+    ) INTO v_catalog_drift;
+  END;
 
   SELECT COUNT(*) INTO v_unified_users   FROM karta_coord.v_users_unified;
   SELECT COUNT(*) INTO v_restaurants_cnt FROM karta_coord.restaurants;
@@ -844,7 +859,8 @@ BEGIN
     v_orphan_profiles + v_orphan_auth +
     v_orphan_loc_tj   + v_orphan_loc_ros +
     v_orphan_ev_disc  + v_orphan_ev_conv +
-    v_replica_drift   + v_catalog_drift;
+    v_replica_drift   + v_dishes_drift +
+    v_catalog_drift   + v_replica_offline;
 
   SELECT 'vertical_orphan_profiles'   AS check_name, v_orphan_profiles AS anomalies, IF(v_orphan_profiles = 0, 'OK', 'FAIL') AS status
   UNION ALL
@@ -858,9 +874,13 @@ BEGIN
   UNION ALL
   SELECT 'horizontal_orphan_ev_conv'  AS check_name, v_orphan_ev_conv  AS anomalies, IF(v_orphan_ev_conv = 0,  'OK', 'FAIL') AS status
   UNION ALL
-  SELECT 'replica_restaurant_drift'   AS check_name, v_replica_drift   AS anomalies, IF(v_replica_drift = 0,   'OK', 'WARN') AS status
+  SELECT 'replica_connectivity'       AS check_name, v_replica_offline AS anomalies, IF(v_replica_offline = 0, 'OK', 'FAIL') AS status
   UNION ALL
-  SELECT 'replica_catalog_drift'      AS check_name, v_catalog_drift   AS anomalies, IF(v_catalog_drift = 0,   'OK', 'WARN') AS status
+  SELECT 'replica_restaurant_drift'   AS check_name, v_replica_drift   AS anomalies, IF(v_replica_offline = 1, 'FAIL', IF(v_replica_drift = 0, 'OK', 'WARN')) AS status
+  UNION ALL
+  SELECT 'replica_dishes_drift'       AS check_name, v_dishes_drift    AS anomalies, IF(v_replica_offline = 1, 'FAIL', IF(v_dishes_drift = 0,  'OK', 'WARN')) AS status
+  UNION ALL
+  SELECT 'replica_catalog_drift'      AS check_name, v_catalog_drift   AS anomalies, IF(v_replica_offline = 1, 'FAIL', IF(v_catalog_drift = 0, 'OK', 'WARN')) AS status
   UNION ALL
   SELECT 'unified_users_count'        AS check_name, v_unified_users   AS anomalies, 'OK' AS status
   UNION ALL

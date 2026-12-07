@@ -19,6 +19,7 @@ import {
   listActiveRestaurantsForNearby,
   listCuisines,
   listDietaryTags,
+  ReplicaUnavailableError,
 } from '@/lib/db';
 import { getSessionPayload } from '@/lib/session';
 import {
@@ -38,7 +39,10 @@ export async function getCuisinesAction(): Promise<ActionResult<Cuisine[]>> {
   try {
     const cuisines = await listCuisines();
     return ok(cuisines);
-  } catch {
+  } catch (err) {
+    if (err instanceof ReplicaUnavailableError) {
+      return fail('DATABASE_ERROR', err.message);
+    }
     return fail('DATABASE_ERROR', 'No se pudieron cargar los tipos de cocina.');
   }
 }
@@ -49,7 +53,10 @@ export async function getDietaryTagsAction(): Promise<
   try {
     const tags = await listDietaryTags();
     return ok(tags);
-  } catch {
+  } catch (err) {
+    if (err instanceof ReplicaUnavailableError) {
+      return fail('DATABASE_ERROR', err.message);
+    }
     return fail('DATABASE_ERROR', 'No se pudieron cargar las etiquetas dietéticas.');
   }
 }
@@ -214,7 +221,10 @@ export async function getNearbyRestaurantsAction(
       dataSource,
       pins: limitedPins,
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof ReplicaUnavailableError) {
+      return fail('DATABASE_ERROR', err.message);
+    }
     return fail('DATABASE_ERROR', 'No se pudieron consultar los restaurantes cercanos.');
   }
 }
@@ -228,13 +238,17 @@ export async function getRestaurantDetailAction(
   }
 
   try {
-    const restaurant = await findRestaurantById(id);
+    const session = await getSessionPayload();
+    const readSource =
+      session?.role === 'owner' || session?.role === 'admin'
+        ? 'primary'
+        : 'replica';
+    const restaurant = await findRestaurantById(id, readSource);
     if (!restaurant) {
       return fail('NOT_FOUND', 'Restaurante no encontrado.');
     }
 
     if (restaurant.status !== 'active') {
-      const session = await getSessionPayload();
       const user = session ? await findUserById(session.userId) : null;
       const canInspect =
         user !== null &&
@@ -245,7 +259,10 @@ export async function getRestaurantDetailAction(
     }
 
     return ok(restaurant);
-  } catch {
+  } catch (err) {
+    if (err instanceof ReplicaUnavailableError) {
+      return fail('DATABASE_ERROR', err.message);
+    }
     return fail('DATABASE_ERROR', 'No se pudo cargar el detalle del restaurante.');
   }
 }
@@ -259,12 +276,15 @@ export async function getRestaurantMenuAction(
   }
 
   try {
-    const menu = await getRestaurantMenu(id, false);
+    const menu = await getRestaurantMenu(id, false, 'replica');
     if (!menu) {
       return fail('NOT_FOUND', 'Menú no encontrado.');
     }
     return ok(menu);
-  } catch {
+  } catch (err) {
+    if (err instanceof ReplicaUnavailableError) {
+      return fail('DATABASE_ERROR', err.message);
+    }
     return fail('DATABASE_ERROR', 'No se pudo cargar el menú del restaurante.');
   }
 }

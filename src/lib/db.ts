@@ -210,6 +210,48 @@ interface SystemVariableRow extends RowDataPacket {
 // 2. Internal Store & Repository Types
 // ============================================================================
 
+export type CatalogReadSource = 'primary' | 'replica';
+
+type ReplicatedCatalogTable =
+  | 'cuisines'
+  | 'dietary_tags'
+  | 'restaurants'
+  | 'business_hours'
+  | 'menu_categories'
+  | 'dishes'
+  | 'restaurant_cuisines'
+  | 'dish_dietary_tags';
+
+export class ReplicaUnavailableError extends Error {
+  readonly context: string;
+
+  constructor(context: string, causeDetail?: string) {
+    super(
+      'El nodo réplica del catálogo (karta-replica) no está disponible temporalmente. Intenta de nuevo en unos momentos.',
+    );
+    this.name = 'ReplicaUnavailableError';
+    this.context = context;
+    if (causeDetail) {
+      console.error(
+        `[Karta DB][REPLICA UNAVAILABLE] Fallo en ${context}: ${causeDetail}`,
+      );
+    }
+  }
+}
+
+function isReplicaPrimaryFallbackEnabled(): boolean {
+  return process.env.KARTA_REPLICA_FALLBACK_MODE?.trim() === 'primary-fallback';
+}
+
+function catalogTable(
+  table: ReplicatedCatalogTable,
+  source: CatalogReadSource,
+): string {
+  return source === 'replica'
+    ? `karta_coord.${table}_replica_spider`
+    : `karta_coord.${table}`;
+}
+
 export interface UserWithPassword {
   user: User;
   passwordHash: string;
@@ -1360,6 +1402,7 @@ async function hydrateMysqlRestaurants(
   pool: Pool,
   rows: RestaurantRow[],
   regionFilter?: RegionKey | null,
+  readSource: CatalogReadSource = 'primary',
 ): Promise<Restaurant[]> {
   if (rows.length === 0) {
     return [];
@@ -1381,9 +1424,13 @@ async function hydrateMysqlRestaurants(
         ids,
       );
 
+  const hoursTable = catalogTable('business_hours', readSource);
+  const restCuisinesTable = catalogTable('restaurant_cuisines', readSource);
+  const cuisinesTable = catalogTable('cuisines', readSource);
+
   const [hourRows] = await pool.query<BusinessHourRow[]>(
     `SELECT id, restaurant_id, day_of_week, open_time, close_time, is_closed
-     FROM karta_coord.business_hours
+     FROM ${hoursTable}
      WHERE restaurant_id IN (${placeholders})
      ORDER BY day_of_week ASC`,
     ids,
@@ -1391,8 +1438,8 @@ async function hydrateMysqlRestaurants(
 
   const [cuisineRows] = await pool.query<RestaurantCuisineRow[]>(
     `SELECT rc.restaurant_id, c.id AS cuisine_id, c.name AS cuisine_name, c.icon_url
-     FROM karta_coord.restaurant_cuisines rc
-     INNER JOIN karta_coord.cuisines c ON c.id = rc.cuisine_id
+     FROM ${restCuisinesTable} rc
+     INNER JOIN ${cuisinesTable} c ON c.id = rc.cuisine_id
      WHERE rc.restaurant_id IN (${placeholders})
      ORDER BY c.name ASC`,
     ids,
@@ -1728,27 +1775,34 @@ export async function listCuisines(): Promise<Cuisine[]> {
         const [rows] = await coordPool.query<CuisineRow[]>(
           `SELECT id, name, icon_url FROM karta_coord.cuisines_replica_spider ORDER BY name ASC`,
         );
-        if (rows.length > 0) {
-          return rows.map((row) => ({
-            id: row.id,
-            name: row.name,
-            iconUrl: row.icon_url,
-          }));
-        }
-      } catch {
-        // Fallback to local master table inside karta_coord
-      }
-      try {
-        const [rows] = await coordPool.query<CuisineRow[]>(
-          `SELECT id, name, icon_url FROM karta_coord.cuisines ORDER BY name ASC`,
-        );
         return rows.map((row) => ({
           id: row.id,
           name: row.name,
           iconUrl: row.icon_url,
         }));
-      } catch {
-        markMysqlOffline();
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (!isReplicaPrimaryFallbackEnabled()) {
+          throw new ReplicaUnavailableError('listCuisines', detail);
+        }
+        console.warn(
+          `[Karta DB][REPLICA DEGRADED] listCuisines -> primary: ${detail}`,
+        );
+        try {
+          const [rows] = await coordPool.query<CuisineRow[]>(
+            `SELECT id, name, icon_url FROM karta_coord.cuisines ORDER BY name ASC`,
+          );
+          return rows.map((row) => ({
+            id: row.id,
+            name: row.name,
+            iconUrl: row.icon_url,
+          }));
+        } catch (primaryErr) {
+          markMysqlOffline(
+            'listCuisines(primary)',
+            primaryErr instanceof Error ? primaryErr : String(primaryErr),
+          );
+        }
       }
     }
   }
@@ -1765,31 +1819,143 @@ export async function listDietaryTags(): Promise<DietaryTag[]> {
         const [rows] = await coordPool.query<DietaryTagRow[]>(
           `SELECT id, name FROM karta_coord.dietary_tags_replica_spider ORDER BY name ASC`,
         );
-        if (rows.length > 0) {
-          return rows.map((row) => ({
-            id: row.id,
-            name: row.name,
-          }));
-        }
-      } catch {
-        // Fallback to local master table inside karta_coord
-      }
-      try {
-        const [rows] = await coordPool.query<DietaryTagRow[]>(
-          `SELECT id, name FROM karta_coord.dietary_tags ORDER BY name ASC`,
-        );
         return rows.map((row) => ({
           id: row.id,
           name: row.name,
         }));
-      } catch {
-        markMysqlOffline();
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (!isReplicaPrimaryFallbackEnabled()) {
+          throw new ReplicaUnavailableError('listDietaryTags', detail);
+        }
+        console.warn(
+          `[Karta DB][REPLICA DEGRADED] listDietaryTags -> primary: ${detail}`,
+        );
+        try {
+          const [rows] = await coordPool.query<DietaryTagRow[]>(
+            `SELECT id, name FROM karta_coord.dietary_tags ORDER BY name ASC`,
+          );
+          return rows.map((row) => ({
+            id: row.id,
+            name: row.name,
+          }));
+        } catch (primaryErr) {
+          markMysqlOffline(
+            'listDietaryTags(primary)',
+            primaryErr instanceof Error ? primaryErr : String(primaryErr),
+          );
+        }
       }
     }
   }
 
   const store = getDemoStore();
   return [...store.dietaryTags].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function queryActiveRestaurantsForNearby(
+  coordPool: Pool,
+  regionFilter: RegionKey | null | undefined,
+  readSource: CatalogReadSource,
+): Promise<RestaurantForNearby[]> {
+  const restTable = catalogTable('restaurants', readSource);
+  const catTable = catalogTable('menu_categories', readSource);
+  const dishTable = catalogTable('dishes', readSource);
+  const ddtTable = catalogTable('dish_dietary_tags', readSource);
+  const tagsTable = catalogTable('dietary_tags', readSource);
+
+  const [restRows] = await coordPool.query<RestaurantRow[]>(
+    `SELECT id, owner_id, name, description, cover_image_url, phone, email, rating, review_count, status, created_at, updated_at
+     FROM ${restTable}
+     WHERE status = 'active'`,
+  );
+  const restaurants = await hydrateMysqlRestaurants(
+    coordPool,
+    restRows,
+    regionFilter,
+    readSource,
+  );
+  if (restaurants.length === 0) {
+    return [];
+  }
+
+  const ids = restaurants.map((r) => r.id);
+  const placeholders = ids.map(() => '?').join(',');
+
+  const [catRows] = await coordPool.query<CategoryRow[]>(
+    `SELECT id, restaurant_id, name, display_order
+     FROM ${catTable}
+     WHERE restaurant_id IN (${placeholders})`,
+    ids,
+  );
+  const catToRest = new Map<number, string>();
+  for (const cat of catRows) {
+    catToRest.set(cat.id, cat.restaurant_id);
+  }
+
+  const pricesMap = new Map<string, number[]>();
+  const tagsMap = new Map<string, Set<number>>();
+  const dishNamesMap = new Map<string, string[]>();
+
+  if (catRows.length > 0) {
+    const catIds = catRows.map((c) => c.id);
+    const catPlaceholders = catIds.map(() => '?').join(',');
+    const [dishRows] = await coordPool.query<DishRow[]>(
+      `SELECT id, category_id, name, description, price, currency, image_url, is_available, created_at
+       FROM ${dishTable}
+       WHERE category_id IN (${catPlaceholders}) AND is_available = 1`,
+      catIds,
+    );
+
+    const dishToRest = new Map<string, string>();
+    for (const dish of dishRows) {
+      const restId = catToRest.get(dish.category_id);
+      if (!restId) {
+        continue;
+      }
+      dishToRest.set(dish.id, restId);
+      const prices = pricesMap.get(restId) ?? [];
+      prices.push(toNumber(dish.price));
+      pricesMap.set(restId, prices);
+
+      const names = dishNamesMap.get(restId) ?? [];
+      names.push(dish.name);
+      dishNamesMap.set(restId, names);
+    }
+
+    if (dishRows.length > 0) {
+      const dishIds = dishRows.map((d) => d.id);
+      const dishPlaceholders = dishIds.map(() => '?').join(',');
+      const [tagRows] = await coordPool.query<DishDietaryTagRow[]>(
+        `SELECT ddt.dish_id, t.id AS tag_id, t.name AS tag_name
+         FROM ${ddtTable} ddt
+         INNER JOIN ${tagsTable} t ON t.id = ddt.tag_id
+         WHERE ddt.dish_id IN (${dishPlaceholders})`,
+        dishIds,
+      );
+      for (const row of tagRows) {
+        const restId = dishToRest.get(row.dish_id);
+        if (!restId) {
+          continue;
+        }
+        const tagSet = tagsMap.get(restId) ?? new Set<number>();
+        tagSet.add(row.tag_id);
+        tagsMap.set(restId, tagSet);
+      }
+    }
+  }
+
+  return restaurants.map((restaurant) => {
+    const dishPrices = pricesMap.get(restaurant.id) ?? [];
+    const minPrice = dishPrices.length > 0 ? Math.min(...dishPrices) : null;
+    return {
+      restaurant,
+      minPrice,
+      dishPrices,
+      dishDietaryTagIds: Array.from(tagsMap.get(restaurant.id) ?? []),
+      dishNames: dishNamesMap.get(restaurant.id) ?? [],
+    };
+  });
 }
 
 export async function listActiveRestaurantsForNearby(
@@ -1799,100 +1965,34 @@ export async function listActiveRestaurantsForNearby(
     const coordPool = getCoordPool();
     if (coordPool) {
       try {
-        const [restRows] = await coordPool.query<RestaurantRow[]>(
-          `SELECT id, owner_id, name, description, cover_image_url, phone, email, rating, review_count, status, created_at, updated_at
-           FROM karta_coord.restaurants
-           WHERE status = 'active'`,
-        );
-        const restaurants = await hydrateMysqlRestaurants(
+        return await queryActiveRestaurantsForNearby(
           coordPool,
-          restRows,
           regionFilter,
+          'replica',
         );
-        if (restaurants.length === 0) {
-          return [];
-        }
-
-        const ids = restaurants.map((r) => r.id);
-        const placeholders = ids.map(() => '?').join(',');
-
-        const [catRows] = await coordPool.query<CategoryRow[]>(
-          `SELECT id, restaurant_id, name, display_order
-           FROM menu_categories
-           WHERE restaurant_id IN (${placeholders})`,
-          ids,
-        );
-        const catToRest = new Map<number, string>();
-        for (const cat of catRows) {
-          catToRest.set(cat.id, cat.restaurant_id);
-        }
-
-        const pricesMap = new Map<string, number[]>();
-        const tagsMap = new Map<string, Set<number>>();
-        const dishNamesMap = new Map<string, string[]>();
-
-        if (catRows.length > 0) {
-          const catIds = catRows.map((c) => c.id);
-          const catPlaceholders = catIds.map(() => '?').join(',');
-          const [dishRows] = await coordPool.query<DishRow[]>(
-            `SELECT id, category_id, name, description, price, currency, image_url, is_available, created_at
-             FROM dishes
-             WHERE category_id IN (${catPlaceholders}) AND is_available = 1`,
-            catIds,
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (!isReplicaPrimaryFallbackEnabled()) {
+          throw new ReplicaUnavailableError(
+            'listActiveRestaurantsForNearby',
+            detail,
           );
-
-          const dishToRest = new Map<string, string>();
-          for (const dish of dishRows) {
-            const restId = catToRest.get(dish.category_id);
-            if (!restId) {
-              continue;
-            }
-            dishToRest.set(dish.id, restId);
-            const prices = pricesMap.get(restId) ?? [];
-            prices.push(toNumber(dish.price));
-            pricesMap.set(restId, prices);
-
-            const names = dishNamesMap.get(restId) ?? [];
-            names.push(dish.name);
-            dishNamesMap.set(restId, names);
-          }
-
-          if (dishRows.length > 0) {
-            const dishIds = dishRows.map((d) => d.id);
-            const dishPlaceholders = dishIds.map(() => '?').join(',');
-            const [tagRows] = await coordPool.query<DishDietaryTagRow[]>(
-              `SELECT ddt.dish_id, t.id AS tag_id, t.name AS tag_name
-               FROM dish_dietary_tags ddt
-               INNER JOIN dietary_tags t ON t.id = ddt.tag_id
-               WHERE ddt.dish_id IN (${dishPlaceholders})`,
-              dishIds,
-            );
-            for (const row of tagRows) {
-              const restId = dishToRest.get(row.dish_id);
-              if (!restId) {
-                continue;
-              }
-              const tagSet = tagsMap.get(restId) ?? new Set<number>();
-              tagSet.add(row.tag_id);
-              tagsMap.set(restId, tagSet);
-            }
-          }
         }
-
-        return restaurants.map((restaurant) => {
-          const dishPrices = pricesMap.get(restaurant.id) ?? [];
-          const minPrice =
-            dishPrices.length > 0 ? Math.min(...dishPrices) : null;
-          return {
-            restaurant,
-            minPrice,
-            dishPrices,
-            dishDietaryTagIds: Array.from(tagsMap.get(restaurant.id) ?? []),
-            dishNames: dishNamesMap.get(restaurant.id) ?? [],
-          };
-        });
-      } catch {
-        markMysqlOffline();
+        console.warn(
+          `[Karta DB][REPLICA DEGRADED] listActiveRestaurantsForNearby -> primary: ${detail}`,
+        );
+        try {
+          return await queryActiveRestaurantsForNearby(
+            coordPool,
+            regionFilter,
+            'primary',
+          );
+        } catch (primaryErr) {
+          markMysqlOffline(
+            'listActiveRestaurantsForNearby(primary)',
+            primaryErr instanceof Error ? primaryErr : String(primaryErr),
+          );
+        }
       }
     }
   }
@@ -1927,22 +2027,42 @@ export async function listActiveRestaurantsForNearby(
 
 export async function findRestaurantById(
   restaurantId: string,
+  readSource: CatalogReadSource = 'primary',
 ): Promise<Restaurant | null> {
   if (await isMysqlActive()) {
     const pool = getCoordPool();
     if (pool) {
+      const restTable = catalogTable('restaurants', readSource);
       try {
         const [rows] = await pool.query<RestaurantRow[]>(
           `SELECT id, owner_id, name, description, cover_image_url, phone, email, rating, review_count, status, created_at, updated_at
-           FROM restaurants
+           FROM ${restTable}
            WHERE id = ?
            LIMIT 1`,
           [restaurantId],
         );
-        const hydrated = await hydrateMysqlRestaurants(pool, rows);
+        const hydrated = await hydrateMysqlRestaurants(
+          pool,
+          rows,
+          null,
+          readSource,
+        );
         return hydrated[0] ?? null;
-      } catch {
-        markMysqlOffline();
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (readSource === 'replica') {
+          if (!isReplicaPrimaryFallbackEnabled()) {
+            throw new ReplicaUnavailableError('findRestaurantById', detail);
+          }
+          console.warn(
+            `[Karta DB][REPLICA DEGRADED] findRestaurantById -> primary: ${detail}`,
+          );
+          return findRestaurantById(restaurantId, 'primary');
+        }
+        markMysqlOffline(
+          'findRestaurantById',
+          err instanceof Error ? err : String(err),
+        );
       }
     }
   }
@@ -1955,14 +2075,20 @@ export async function findRestaurantById(
 export async function getRestaurantMenu(
   restaurantId: string,
   includeUnavailable: boolean,
+  readSource: CatalogReadSource = 'primary',
 ): Promise<RestaurantMenu | null> {
   if (await isMysqlActive()) {
     const pool = getCoordPool();
     if (pool) {
+      const restTable = catalogTable('restaurants', readSource);
+      const catTable = catalogTable('menu_categories', readSource);
+      const dishTable = catalogTable('dishes', readSource);
+      const ddtTable = catalogTable('dish_dietary_tags', readSource);
+      const tagsTable = catalogTable('dietary_tags', readSource);
       try {
         const [restRows] = await pool.query<RestaurantRow[]>(
           `SELECT id, owner_id, name, description, cover_image_url, phone, email, rating, review_count, status, created_at, updated_at
-           FROM restaurants
+           FROM ${restTable}
            WHERE id = ?
            LIMIT 1`,
           [restaurantId],
@@ -1974,7 +2100,7 @@ export async function getRestaurantMenu(
 
         const [catRows] = await pool.query<CategoryRow[]>(
           `SELECT id, restaurant_id, name, display_order
-           FROM menu_categories
+           FROM ${catTable}
            WHERE restaurant_id = ?
            ORDER BY display_order ASC, id ASC`,
           [restaurantId],
@@ -1996,7 +2122,7 @@ export async function getRestaurantMenu(
 
         const [dishRows] = await pool.query<DishRow[]>(
           `SELECT id, category_id, name, description, price, currency, image_url, is_available, created_at
-           FROM dishes
+           FROM ${dishTable}
            WHERE category_id IN (${catPlaceholders}) ${availabilityClause}
            ORDER BY created_at ASC, name ASC`,
           catIds,
@@ -2008,8 +2134,8 @@ export async function getRestaurantMenu(
           const dishPlaceholders = dishIds.map(() => '?').join(',');
           const [tagRows] = await pool.query<DishDietaryTagRow[]>(
             `SELECT ddt.dish_id, t.id AS tag_id, t.name AS tag_name
-             FROM dish_dietary_tags ddt
-             INNER JOIN dietary_tags t ON t.id = ddt.tag_id
+             FROM ${ddtTable} ddt
+             INNER JOIN ${tagsTable} t ON t.id = ddt.tag_id
              WHERE ddt.dish_id IN (${dishPlaceholders})
              ORDER BY t.name ASC`,
             dishIds,
@@ -2052,8 +2178,21 @@ export async function getRestaurantMenu(
           restaurantName: restaurant.name,
           categories,
         };
-      } catch {
-        markMysqlOffline();
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (readSource === 'replica') {
+          if (!isReplicaPrimaryFallbackEnabled()) {
+            throw new ReplicaUnavailableError('getRestaurantMenu', detail);
+          }
+          console.warn(
+            `[Karta DB][REPLICA DEGRADED] getRestaurantMenu -> primary: ${detail}`,
+          );
+          return getRestaurantMenu(restaurantId, includeUnavailable, 'primary');
+        }
+        markMysqlOffline(
+          'getRestaurantMenu',
+          err instanceof Error ? err : String(err),
+        );
       }
     }
   }
@@ -2711,7 +2850,7 @@ export async function createCategory(
       return created;
     } catch (err) {
       markMysqlOffline(
-        'createUserAccount',
+        'createCategory',
         err instanceof Error ? err : String(err),
       );
     }

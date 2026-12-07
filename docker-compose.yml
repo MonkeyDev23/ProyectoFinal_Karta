@@ -1,0 +1,77 @@
+services:
+  karta-primary:
+    image: mariadb:11
+    container_name: karta-primary
+    restart: unless-stopped
+    ports:
+      - "3307:3306" # Mantiene compatibilidad exacta con DATABASE_URL actual en .env.local
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:-Macaco}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --server-id=1
+      - --log-bin=karta-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+      - --gtid-strict-mode=ON
+      - --gtid-domain-id=1
+      - --sync-binlog=1
+      - --expire-logs-days=14
+    volumes:
+      - karta_primary_data:/var/lib/mysql
+    networks:
+      - karta-net
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  karta-replica:
+    image: mariadb:11
+    container_name: karta-replica
+    restart: unless-stopped
+    depends_on:
+      karta-primary:
+        condition: service_healthy
+    ports:
+      - "3308:3306" # Puerto externo 3308 para inspección en DBeaver/CLI; interno 3306 en karta-net
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:-Macaco}
+      MARIADB_DATABASE: karta_node_replica
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --server-id=2
+      - --relay-log=karta-relay-bin
+      - --skip-log-bin
+      - --read-only=ON
+      - --gtid-strict-mode=ON
+      - --gtid-domain-id=1
+      - --replicate-rewrite-db=karta_coord->karta_node_replica
+      - --replicate-wild-do-table=karta_node_replica.cuisines
+      - --replicate-wild-do-table=karta_node_replica.dietary_tags
+      - --replicate-wild-do-table=karta_node_replica.restaurants
+      - --replicate-wild-do-table=karta_node_replica.business_hours
+      - --replicate-wild-do-table=karta_node_replica.menu_categories
+      - --replicate-wild-do-table=karta_node_replica.dishes
+      - --replicate-wild-do-table=karta_node_replica.restaurant_cuisines
+      - --replicate-wild-do-table=karta_node_replica.dish_dietary_tags
+    volumes:
+      - karta_replica_data:/var/lib/mysql
+    networks:
+      - karta-net
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  karta_primary_data:
+  karta_replica_data:
+
+networks:
+  karta-net:
+    driver: bridge
